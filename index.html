@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Kamera Malbork</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kamera Malbork">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  html, body {
+    margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent; overscroll-behavior: none;
+  }
+  #stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; background: #000; }
+  #video {
+    position: absolute; left: 0; top: 0; transform-origin: 0 0;
+    opacity: 0; pointer-events: none; background: #000;
+  }
+  #status {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    text-align: center; pointer-events: none;
+  }
+  #status .title { font-size: 24px; font-weight: 700; }
+  #status .sub { font-size: 15px; color: #b0b0b0; margin-top: 6px; }
+  .spinner {
+    width: 34px; height: 34px; margin: 0 auto 12px; border-radius: 50%;
+    border: 3px solid #555; border-top-color: #fff; animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #info {
+    position: absolute; top: calc(10px + env(safe-area-inset-top));
+    right: calc(16px + env(safe-area-inset-right));
+    display: flex; align-items: center; gap: 10px; pointer-events: none;
+    text-shadow: 0 0 4px rgba(0,0,0,.65);
+  }
+  #weather { font-size: 13px; color: rgba(255,255,255,.7); }
+  #clock { font-size: 22px; color: rgba(255,255,255,.78); }
+  #bar {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    background: rgba(26,26,26,.82);
+    padding: 8px calc(12px + env(safe-area-inset-right))
+             calc(8px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+    display: flex; align-items: center; gap: 8px;
+    transition: opacity .2s;
+  }
+  #bar.hidden { opacity: 0; pointer-events: none; }
+  #buttons { display: flex; gap: 8px; flex: 1; overflow-x: auto; scrollbar-width: none; }
+  #buttons::-webkit-scrollbar { display: none; }
+  #bar button {
+    flex: none; background: #505050; color: #fff; border: 0; border-radius: 6px;
+    padding: 9px 14px; font-size: 15px; font-family: inherit; white-space: nowrap;
+  }
+  #bar button:active { background: #7a7a7a; }
+  #bar button.active { background: #c07a20; }
+  #live { font-size: 14px; color: #b0b0b0; white-space: nowrap; }
+  #live.on { color: #ff5050; }
+  /* pionowo: stan nad przyciskami, przyciski w siatce po dwa — wszystkie widoczne */
+  @media (orientation: portrait) {
+    #bar { flex-direction: column; align-items: stretch; }
+    #live { align-self: flex-end; margin-right: 4px; }
+    #buttons { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; }
+    #bar button { padding: 11px 8px; }
+  }
+  #settings {
+    position: absolute; inset: 0; background: rgba(0,0,0,.6);
+    display: none; align-items: center; justify-content: center; padding: 20px;
+  }
+  #settings.open { display: flex; }
+  #settings .box {
+    background: #2a2a2a; border-radius: 12px; padding: 18px; width: 100%; max-width: 460px;
+    -webkit-user-select: text; user-select: text;
+  }
+  #settings h2 { margin: 0 0 12px; font-size: 19px; }
+  #settings label { display: block; font-size: 14px; color: #ccc; margin: 10px 0 6px; }
+  #settings input[type=url] {
+    width: 100%; box-sizing: border-box; padding: 9px; font-size: 14px;
+    background: #1a1a1a; color: #fff; border: 1px solid #555; border-radius: 6px;
+  }
+  #settings .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+  #settings button { background: #505050; color: #fff; border: 0; border-radius: 6px; padding: 9px 14px; font-size: 15px; }
+  #settings button.primary { background: #2f6fd0; }
+  #settings .hint { font-size: 12px; color: #999; margin-top: 12px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline webkit-playsinline muted autoplay disablepictureinpicture></video>
+  <div id="status"><div class="spinner"></div><div class="title">Łączenie…</div><div class="sub"></div></div>
+  <div id="info"><span id="weather">Malbork</span><span id="clock"></span></div>
+  <div id="bar">
+    <div id="buttons">
+      <button id="bReconnect">Połącz ponownie</button>
+      <button id="bPuchatek">Puchatek</button>
+      <button id="bZoom">Wypełnij ekran</button>
+      <button id="bSettings">Ustawienia</button>
+    </div>
+    <div id="live">Łączenie…</div>
+  </div>
+  <div id="settings">
+    <div class="box">
+      <h2>Ustawienia</h2>
+      <label for="sUrl">Adres strumienia (HLS .m3u8):</label>
+      <input id="sUrl" type="url" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <label><input id="sInfo" type="checkbox"> Godzina i pogoda w rogu</label>
+      <div class="row">
+        <button id="sDefault">Adres domyślny</button>
+        <button id="sCancel">Anuluj</button>
+        <button id="sSave" class="primary">Zapisz</button>
+      </div>
+      <div class="hint">
+        Dotknij obrazu — pasek z przyciskami. Dwa palce — zoom, przeciąganie — przesuwanie,
+        podwójne dotknięcie — wypełnij ekran / cały obraz. Na komputerze: kółko myszy, przeciąganie,
+        klawisze + − 0 P R. Kamera Malbork 1.2 (web).
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+/*
+ * Kamera Malbork — wersja webowa (iPhone/iPad: Safari → Udostępnij → Do ekranu początkowego).
+ * Odpowiednik aplikacji na Androida i Linuksa: ponawianie połączenia, wykrywanie
+ * zatrzymanego obrazu, godzina i pogoda, zoom palcami, przesuwanie, przycisk Puchatek.
+ * Nic nie jest nagrywane.
+ */
+const DEFAULT_URL = 'https://stream.malborskieswiatlowody.pl:18850/Starostwo_urzad/index.m3u8';
+const RECONNECT_DELAYS = [3, 5, 10, 20, 30];      // s
+const STALL_TIMEOUT = 12000, CONNECT_TIMEOUT = 20000, BAR_HIDE = 3000;
+const WEATHER_REFRESH = 10 * 60000;
+const WEATHER_URL = 'https://api.open-meteo.com/v1/forecast?latitude=54.0359&longitude=19.0266'
+  + '&current=temperature_2m,weather_code&timezone=Europe%2FWarsaw';
+// Kawiarnia Puchatek — lewy budynek z czerwonym dachem (ułamki kadru 1920×1080)
+const PU = { x0: 0.0, y0: 0.256, x1: 0.354, y1: 0.739 };
+const ZOOM_MAX = 8;
+
+const $ = id => document.getElementById(id);
+const stage = $('stage'), video = $('video'), bar = $('bar'), statusBox = $('status');
+
+// ---------------------------------------------------------------- ustawienia
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('km_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('km_' + k, JSON.stringify(v)); } catch (e) {} },
+};
+const streamUrl = () => (store.get('url', '') || DEFAULT_URL).trim();
+const infoEnabled = () => store.get('info', true);
+
+// ---------------------------------------------------------------- odtwarzanie
+let state = 'offline';                  // connecting / live / offline
+let attempt = 0, retryAt = 0, connectStarted = 0, liveSince = 0;
+let lastTime = -1, lastProgress = 0, firstFrame = false, hls = null, barShownAt = Date.now();
+// Safari (iPhone/iPad/Mac) odtwarza HLS sam; inne przeglądarki — biblioteka hls.js
+const nativeHls = !!video.canPlayType('application/vnd.apple.mpegurl') && /Apple/.test(navigator.vendor || '');
+
+function connect() {
+  if (document.hidden) return;
+  release();
+  state = 'connecting';
+  connectStarted = Date.now();
+  firstFrame = false; lastTime = -1;
+  const url = streamUrl();
+  video.muted = true;
+  if (nativeHls || !/\.m3u8/i.test(url)) {
+    video.src = url;
+  } else if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({ liveSyncDurationCount: 3, manifestLoadingMaxRetry: 2, levelLoadingMaxRetry: 2 });
+    hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) lost('błąd: ' + d.details); });
+    hls.loadSource(url);
+    hls.attachMedia(video);
+  } else {
+    video.src = url;                     // np. Chrome na Androidzie bez hls.js
+  }
+  const p = video.play();
+  if (p && p.catch) p.catch(() => {});
+  render();
+}
+
+function release() {
+  if (hls) { hls.destroy(); hls = null; }
+  video.removeAttribute('src');
+  try { video.load(); } catch (e) {}
+  video.style.opacity = 0;
+}
+
+function lost(reason) {
+  if (state === 'offline') return;
+  console.info('Kamera Malbork: połączenie utracone:', reason);
+  release();
+  state = 'offline';
+  attempt++;
+  retryAt = Date.now() + RECONNECT_DELAYS[Math.min(attempt, RECONNECT_DELAYS.length) - 1] * 1000;
+  render();
+}
+
+function reconnectNow() { attempt = 0; connect(); }
+
+video.addEventListener('error', () => { if (video.getAttribute('src')) lost('błąd odtwarzania'); });
+video.addEventListener('ended', () => lost('koniec strumienia'));
+video.addEventListener('loadedmetadata', refreshView);
+video.addEventListener('resize', refreshView);
+
+// Zegar: wykrywanie zatrzymanego obrazu, odliczanie do kolejnej próby, pasek.
+setInterval(() => {
+  const t = Date.now();
+  if (state === 'connecting' || state === 'live') {
+    const ct = video.currentTime;
+    if (video.readyState >= 2 && ct !== lastTime) {
+      if (lastTime >= 0) {
+        firstFrame = true;
+        if (state === 'connecting') { state = 'live'; liveSince = t; }
+      }
+      lastTime = ct; lastProgress = t;
+    } else if (video.paused && video.readyState >= 2) {
+      const p = video.play(); if (p && p.catch) p.catch(() => {});
+    }
+    if (state === 'live') {
+      if (t - lastProgress > STALL_TIMEOUT) lost('obraz stoi od ' + STALL_TIMEOUT / 1000 + ' s');
+      else if (attempt > 0 && t - liveSince > 30000) attempt = 0;
+    } else if (t - connectStarted > CONNECT_TIMEOUT) {
+      lost('przekroczony czas łączenia');
+    }
+  } else if (state === 'offline' && !document.hidden && t >= retryAt) {
+    connect();
+  }
+  if (infoEnabled() && t - weather.at > WEATHER_REFRESH) fetchWeather();
+  render();
+}, 250);
+
+// W tle (inna aplikacja, zablokowany ekran) — bez transmisji, nie zużywa danych.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { release(); state = 'offline'; retryAt = 0; }
+  else { attempt = 0; connect(); }
+});
+
+// ---------------------------------------------------------------- godzina i pogoda
+const weather = { temp: null, desc: null, at: -Infinity, okAt: -Infinity };
+const WMO = {
+  0: 'bezchmurnie', 1: 'przeważnie pogodnie', 2: 'częściowe zachmurzenie', 3: 'pochmurno',
+  45: 'mgła', 48: 'szadź', 51: 'mżawka', 53: 'mżawka', 55: 'mżawka',
+  56: 'marznąca mżawka', 57: 'marznąca mżawka', 61: 'deszcz', 63: 'deszcz', 65: 'ulewa',
+  66: 'marznący deszcz', 67: 'marznący deszcz', 71: 'śnieg', 73: 'śnieg', 75: 'intensywny śnieg',
+  77: 'śnieg ziarnisty', 80: 'przelotny deszcz', 81: 'przelotny deszcz', 82: 'ulewa',
+  85: 'przelotny śnieg', 86: 'przelotny śnieg', 95: 'burza', 96: 'burza z gradem', 99: 'burza z gradem',
+};
+function fetchWeather() {
+  weather.at = Date.now() - WEATHER_REFRESH + 60000;   // przy błędzie: ponów za minutę
+  fetch(WEATHER_URL, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !j.current) return;
+    weather.temp = j.current.temperature_2m;
+    weather.desc = WMO[j.current.weather_code] || null;
+    weather.at = weather.okAt = Date.now();
+    render();
+  }).catch(() => {});
+}
+function formatTemp(t) {
+  const r = Math.round(t);
+  return r === 0 ? '0°C' : (r < 0 ? '−' : '') + Math.abs(r) + '°C';
+}
+const clockFmt = new Intl.DateTimeFormat('pl-PL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' });
+
+// ---------------------------------------------------------------- zoom i przesuwanie
+// z — powiększenie względem „całego obrazu”, cx/cy — punkt kadru (0..1) na środku ekranu.
+let mode = store.get('view_mode', 'fit');              // fit / fill / custom / puchatek
+let vz = store.get('view_z', 1), vcx = store.get('view_cx', 0.5), vcy = store.get('view_cy', 0.5);
+let anim = null;
+
+function vsize() {
+  return (video.videoWidth > 0 && video.videoHeight > 0)
+    ? [video.videoWidth, video.videoHeight] : [1920, 1080];
+}
+function screenSize() { return [stage.clientWidth, stage.clientHeight]; }
+function fitScale() { const [w, h] = screenSize(), [dw, dh] = vsize(); return Math.min(w / dw, h / dh); }
+function scaled(z) { const [dw, dh] = vsize(), s = fitScale() * z; return [dw * s, dh * s]; }
+
+function clampView(z, cx, cy) {
+  z = Math.max(1, Math.min(ZOOM_MAX, z));
+  const [w, h] = screenSize(), [sw, sh] = scaled(z);
+  const hx = w / (2 * sw), hy = h / (2 * sh);
+  cx = hx >= 0.5 ? 0.5 : Math.max(hx, Math.min(1 - hx, cx));
+  cy = hy >= 0.5 ? 0.5 : Math.max(hy, Math.min(1 - hy, cy));
+  return [z, cx, cy];
+}
+function videoPoint(x, y) {
+  const [w, h] = screenSize(), [sw, sh] = scaled(vz);
+  return [vcx + (x - w / 2) / sw, vcy + (y - h / 2) / sh];
+}
+function fillTarget(cx, cy) {
+  const [w, h] = screenSize(), [dw, dh] = vsize();
+  return clampView(Math.max(w / dw, h / dh) / fitScale(), cx, cy);
+}
+function puchatekTarget() {
+  const [w, h] = screenSize(), [dw, dh] = vsize();
+  const z = Math.min(w / ((PU.x1 - PU.x0) * dw), h / ((PU.y1 - PU.y0) * dh)) / fitScale();
+  return clampView(z, (PU.x0 + PU.x1) / 2, (PU.y0 + PU.y1) / 2);
+}
+
+function applyView() {
+  [vz, vcx, vcy] = clampView(vz, vcx, vcy);
+  const [w, h] = screenSize(), [dw, dh] = vsize(), s = fitScale();
+  // element <video> ma rozmiar „całego obrazu”; powiększenie i przesunięcie — transformacją
+  video.style.width = dw * s + 'px';
+  video.style.height = dh * s + 'px';
+  const tx = w / 2 - vcx * dw * s * vz, ty = h / 2 - vcy * dh * s * vz;
+  video.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${vz})`;
+}
+
+function refreshView() {
+  if (!anim) {
+    if (mode === 'fill') [vz, vcx, vcy] = fillTarget(vcx, vcy);
+    else if (mode === 'puchatek') [vz, vcx, vcy] = puchatekTarget();
+    else if (mode === 'fit') [vz, vcx, vcy] = [1, 0.5, 0.5];
+  }
+  applyView();
+}
+
+function saveView() {
+  store.set('view_mode', mode); store.set('view_z', vz);
+  store.set('view_cx', vcx); store.set('view_cy', vcy);
+}
+
+function animateTo(target, newMode) {
+  if (anim) cancelAnimationFrame(anim.raf);
+  mode = newMode;
+  const from = [vz, vcx, vcy], t0 = performance.now(), D = 300;
+  const l0 = Math.log(from[0]), l1 = Math.log(target[0]);
+  anim = {};
+  const step = now => {
+    const k = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - k, 3);
+    vz = Math.exp(l0 + (l1 - l0) * e);
+    vcx = from[1] + (target[1] - from[1]) * e;
+    vcy = from[2] + (target[2] - from[2]) * e;
+    applyView();
+    if (k < 1) anim.raf = requestAnimationFrame(step);
+    else { anim = null; saveView(); render(); }
+  };
+  anim.raf = requestAnimationFrame(step);
+  saveView(); render();
+}
+function stopAnim() { if (anim) { cancelAnimationFrame(anim.raf); anim = null; } }
+
+function zoomAt(f, px, py) {
+  stopAnim();
+  const [u, v] = videoPoint(px, py), [w, h] = screenSize();
+  vz = Math.max(1, Math.min(ZOOM_MAX, vz * f));
+  const [sw, sh] = scaled(vz);
+  vcx = u - (px - w / 2) / sw;
+  vcy = v - (py - h / 2) / sh;
+  mode = vz <= 1.001 ? 'fit' : 'custom';
+  applyView(); render();
+}
+function panBy(dx, dy) {
+  if (vz <= 1.001) return;
+  stopAnim();
+  const [sw, sh] = scaled(vz);
+  vcx -= dx / sw; vcy -= dy / sh;
+  mode = 'custom';
+  applyView();
+}
+
+const FIT = () => [1, 0.5, 0.5];
+function togglePuchatek() { mode === 'puchatek' ? animateTo(FIT(), 'fit') : animateTo(puchatekTarget(), 'puchatek'); }
+function toggleFill(cx = 0.5, cy = 0.5) { mode !== 'fit' ? animateTo(FIT(), 'fit') : animateTo(fillTarget(cx, cy), 'fill'); }
+
+// ---------------------------------------------------------------- dotyk i mysz
+// Własna obsługa gestów: 1 palec — przesuwanie / dotknięcie / podwójne dotknięcie, 2 palce — zoom.
+const pointers = new Map();
+let gesture = null, lastTap = { t: 0, x: 0, y: 0 }, tapTimer = null;
+
+function centroid() {
+  const ps = [...pointers.values()];
+  const x = ps.reduce((a, p) => a + p.x, 0) / ps.length, y = ps.reduce((a, p) => a + p.y, 0) / ps.length;
+  const d = ps.length > 1 ? Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) : 0;
+  return { x, y, d };
+}
+
+stage.addEventListener('pointerdown', e => {
+  if (e.target.closest('#bar, #settings')) return;
+  stage.setPointerCapture && stage.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const c = centroid();
+  gesture = { last: c, moved: gesture && pointers.size > 1 ? true : false, start: c, t: Date.now(),
+              multi: pointers.size > 1 || (gesture && gesture.multi) };
+  stopAnim();
+});
+stage.addEventListener('pointermove', e => {
+  if (!pointers.has(e.pointerId) || !gesture) return;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const c = centroid();
+  if (Math.hypot(c.x - gesture.start.x, c.y - gesture.start.y) > 8) gesture.moved = true;
+  if (pointers.size > 1 && gesture.last.d > 0 && c.d > 0) zoomAt(c.d / gesture.last.d, c.x, c.y);
+  panBy(c.x - gesture.last.x, c.y - gesture.last.y);
+  gesture.last = c;
+});
+function pointerEnd(e) {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.delete(e.pointerId);
+  if (pointers.size > 0) { gesture.last = centroid(); return; }
+  const g = gesture; gesture = null;
+  saveView();
+  if (!g || g.moved || g.multi || e.type === 'pointercancel') return;
+  // dotknięcie: pojedyncze — pasek, podwójne — wypełnij ekran / cały obraz
+  const t = Date.now(), x = e.clientX, y = e.clientY;
+  if (t - lastTap.t < 320 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40) {
+    clearTimeout(tapTimer); lastTap.t = 0;
+    const [u, v] = videoPoint(x, y);
+    toggleFill(u, v);
+  } else {
+    lastTap = { t, x, y };
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => {
+      if (!bar.classList.contains('hidden') && state === 'live') barShownAt = 0; else barShownAt = Date.now();
+      render();
+    }, 300);
+  }
+}
+stage.addEventListener('pointerup', pointerEnd);
+stage.addEventListener('pointercancel', pointerEnd);
+
+// Safari: blokada systemowego powiększania strony (zoom ma działać tylko na obrazie)
+['gesturestart', 'gesturechange', 'gestureend'].forEach(n =>
+  document.addEventListener(n, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => { if (!e.target.closest('#settings')) e.preventDefault(); }, { passive: false });
+
+// kółko myszy / gest na touchpadzie (komputer)
+stage.addEventListener('wheel', e => {
+  if (e.target.closest('#bar, #settings')) return;
+  e.preventDefault();
+  zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
+  saveView();
+}, { passive: false });
+
+document.addEventListener('keydown', e => {
+  if ($('settings').classList.contains('open')) return;
+  const [w, h] = screenSize();
+  const k = e.key.toLowerCase();
+  if (k === '+' || k === '=') zoomAt(1.25, w / 2, h / 2);
+  else if (k === '-') zoomAt(1 / 1.25, w / 2, h / 2);
+  else if (k === '0') animateTo(FIT(), 'fit');
+  else if (k === 'p') togglePuchatek();
+  else if (k === 'r' || e.key === 'F5') { e.preventDefault(); reconnectNow(); }
+  else if (e.key === 'ArrowLeft') panBy(w * 0.1, 0);
+  else if (e.key === 'ArrowRight') panBy(-w * 0.1, 0);
+  else if (e.key === 'ArrowUp') panBy(0, h * 0.1);
+  else if (e.key === 'ArrowDown') panBy(0, -h * 0.1);
+  else return;
+  saveView(); barShownAt = Date.now(); render();
+});
+document.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !gesture) barShownAt = Date.now(); });
+
+window.addEventListener('resize', () => { refreshView(); render(); });
+window.addEventListener('orientationchange', () => setTimeout(() => { refreshView(); render(); }, 250));
+
+// ---------------------------------------------------------------- przyciski
+function onBtn(id, fn) {
+  $(id).addEventListener('click', e => { e.stopPropagation(); fn(); barShownAt = Date.now(); render(); });
+}
+onBtn('bReconnect', reconnectNow);
+onBtn('bPuchatek', togglePuchatek);
+onBtn('bZoom', () => toggleFill());
+onBtn('bSettings', () => {
+  $('sUrl').value = streamUrl();
+  $('sInfo').checked = infoEnabled();
+  $('settings').classList.add('open');
+});
+const closeSettings = () => { $('settings').classList.remove('open'); barShownAt = Date.now(); };
+$('sCancel').onclick = closeSettings;
+$('sDefault').onclick = () => { const ch = streamUrl() !== DEFAULT_URL; store.set('url', ''); closeSettings(); if (ch) reconnectNow(); };
+$('sSave').onclick = () => {
+  const u = $('sUrl').value.trim(), changed = (u || DEFAULT_URL) !== streamUrl();
+  store.set('url', u === DEFAULT_URL ? '' : u);
+  store.set('info', $('sInfo').checked);
+  closeSettings();
+  if ($('sInfo').checked) fetchWeather();
+  if (changed) reconnectNow();
+  render();
+};
+
+// ---------------------------------------------------------------- wygląd
+function render() {
+  const t = Date.now();
+  const title = statusBox.querySelector('.title'), sub = statusBox.querySelector('.sub');
+  const spin = statusBox.querySelector('.spinner');
+  if (state === 'live') {
+    statusBox.style.display = 'none';
+  } else {
+    statusBox.style.display = '';
+    spin.style.display = state === 'connecting' ? '' : 'none';
+    if (state === 'connecting') { title.textContent = 'Łączenie…'; sub.textContent = ''; }
+    else {
+      title.textContent = 'Kamera niedostępna';
+      sub.textContent = document.hidden ? '' : 'Ponowna próba za ' + Math.max(0, Math.ceil((retryAt - t) / 1000)) + ' s';
+    }
+  }
+  video.style.opacity = (firstFrame && state !== 'offline') ? 1 : 0;
+
+  const info = $('info');
+  if (state === 'live' && infoEnabled()) {
+    info.style.display = '';
+    $('clock').textContent = clockFmt.format(new Date());
+    let line = 'Malbork';
+    if (weather.temp !== null && t - weather.okAt < 3600000) {
+      line += '  ·  ' + formatTemp(weather.temp);
+      if (weather.desc) line += '  ·  ' + weather.desc;
+    }
+    $('weather').textContent = line;
+  } else {
+    info.style.display = 'none';
+  }
+
+  const settingsOpen = $('settings').classList.contains('open');
+  const showBar = settingsOpen || state !== 'live' || t - barShownAt < BAR_HIDE;
+  bar.classList.toggle('hidden', !showBar);
+  $('bZoom').textContent = mode === 'fit' ? 'Wypełnij ekran' : 'Cały obraz';
+  $('bPuchatek').classList.toggle('active', mode === 'puchatek');
+  const live = $('live');
+  live.classList.toggle('on', state === 'live');
+  live.textContent = state === 'live' ? '● Na żywo' : state === 'offline' ? 'Brak połączenia' : 'Łączenie…';
+}
+
+// ---------------------------------------------------------------- start
+function start() {
+  refreshView();
+  if (infoEnabled()) fetchWeather();
+  connect();
+}
+if (nativeHls) start();
+else {
+  // Przeglądarki bez wbudowanego HLS (Chrome/Firefox na komputerze) — biblioteka hls.js
+  const s = document.createElement('script');
+  s.src = 'hls.min.js';
+  s.onload = s.onerror = start;
+  document.head.appendChild(s);
+}
+</script>
+</body>
+</html>
